@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>DupeSweep</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --surface: #1e293b;
+      --surface-alt: #334155;
+      --accent: #7c3aed;
+      --accent-hover: #6d28d9;
+      --danger: #ef4444;
+      --success: #10b981;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg); color: var(--text); padding: 16px 16px 96px;
+    }
+    header {
+      display: flex; justify-content: space-between; align-items: center;
+      padding-bottom: 14px; border-bottom: 1px solid #334155; margin-bottom: 16px;
+    }
+    h1 { font-size: 1.35rem; margin: 0; letter-spacing: -0.02em; }
+    .badge {
+      background: rgba(124, 58, 237, 0.2); color: #c4b5fd;
+      padding: 4px 10px; border-radius: 999px; font-size: 0.75rem; font-weight: 600;
+    }
+    .card {
+      background: var(--surface); border-radius: 16px; padding: 16px;
+      margin-bottom: 16px; border: 1px solid #334155;
+    }
+    .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; }
+    button, .file-btn {
+      background: var(--accent); color: #fff; border: none; border-radius: 12px;
+      padding: 12px 14px; font-size: 0.92rem; font-weight: 600; cursor: pointer;
+      text-align: center; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    }
+    button.secondary { background: var(--surface-alt); color: var(--text); }
+    button.danger { background: var(--danger); }
+    button:disabled { opacity: 0.45; pointer-events: none; }
+    input[type="file"] { display: none; }
+    .control-row {
+      display: flex; flex-direction: column; gap: 8px; font-size: 0.85rem; color: var(--muted);
+    }
+    .mode-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
+    .tab {
+      background: var(--bg); border: 1px solid #334155; color: var(--muted);
+      padding: 9px; border-radius: 10px; font-size: 0.84rem; font-weight: 600;
+    }
+    .tab.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+    input[type="range"] { width: 100%; accent-color: var(--accent); }
+    .stats {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; text-align: center;
+    }
+    .stat-box { background: var(--bg); padding: 10px 6px; border-radius: 12px; }
+    .stat-val { font-size: 1.15rem; font-weight: 700; color: #fff; }
+    .stat-lbl { font-size: 0.72rem; color: var(--muted); margin-top: 2px; }
+    .group {
+      background: var(--surface); border-radius: 16px; padding: 14px;
+      margin-bottom: 14px; border: 1px solid #334155;
+    }
+    .group-header {
+      display: flex; justify-content: space-between; align-items: center;
+      margin-bottom: 10px; font-size: 0.85rem; color: #cbd5e1;
+    }
+    .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+    .photo-item {
+      position: relative; border-radius: 12px; overflow: hidden;
+      border: 2px solid var(--success); background: #020617; aspect-ratio: 1;
+    }
+    .photo-item.remove { border-color: var(--danger); opacity: 0.62; }
+    .photo-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .pill {
+      position: absolute; top: 8px; right: 8px; padding: 3px 8px;
+      border-radius: 999px; font-size: 0.7rem; font-weight: 700; color: #fff;
+      background: var(--success);
+    }
+    .photo-item.remove .pill { background: var(--danger); }
+    .meta {
+      position: absolute; bottom: 0; left: 0; right: 0;
+      background: linear-gradient(transparent, rgba(0,0,0,0.85));
+      padding: 16px 8px 6px; font-size: 0.68rem; color: #e2e8f0;
+    }
+    .bottom-bar {
+      position: fixed; bottom: 0; left: 0; right: 0;
+      background: rgba(15, 23, 42, 0.95); backdrop-filter: blur(10px);
+      border-top: 1px solid #334155; padding: 12px 16px;
+      display: flex; gap: 10px;
+    }
+    .bottom-bar button { flex: 1; }
+    .empty { text-align: center; color: var(--muted); padding: 36px 16px; font-size: 0.9rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>DupeSweep</h1>
+    <span class="badge">100% Offline</span>
+  </header>
+
+  <div class="card">
+    <div class="btn-row">
+      <label class="file-btn">
+        Select Photos
+        <input id="fileInput" type="file" accept="image/*" multiple />
+      </label>
+      <button id="demoBtn" class="secondary">Load Demo Set</button>
+    </div>
+
+    <div class="mode-tabs">
+      <button id="modeSimilar" class="tab active">Visual Match (dHash)</button>
+      <button id="modeExact" class="tab">Exact File (SHA-256)</button>
+    </div>
+
+    <div id="thresholdBox" class="control-row">
+      <div style="display:flex;justify-content:space-between;">
+        <span>Similarity Sensitivity</span>
+        <strong id="threshVal" style="color:#fff;">Max 6-bit diff (~91%)</strong>
+      </div>
+      <input id="threshold" type="range" min="0" max="14" value="6" />
+    </div>
+  </div>
+
+  <div class="card stats">
+    <div class="stat-box"><div class="stat-val" id="statTotal">0</div><div class="stat-lbl">Scanned</div></div>
+    <div class="stat-box"><div class="stat-val" id="statDupes">0</div><div class="stat-lbl">Duplicates</div></div>
+    <div class="stat-box"><div class="stat-val" id="statSaved">0 KB</div><div class="stat-lbl">Reclaimable</div></div>
+  </div>
+
+  <div id="results" class="empty">
+    Tap <strong>Select Photos</strong> to scan your gallery or try <strong>Load Demo Set</strong>.
+  </div>
+
+  <div class="bottom-bar">
+    <button id="autoSelectBtn" class="secondary" disabled>Auto-Select Dupes</button>
+    <button id="exportBtn" disabled>Export Kept (ZIP)</button>
+  </div>
+
+  <script>
+    let items = [];
+    let mode = 'similar';
+    let threshold = 6;
+
+    const fileInput = document.getElementById('fileInput');
+    const demoBtn = document.getElementById('demoBtn');
+    const modeSimilar = document.getElementById('modeSimilar');
+    const modeExact = document.getElementById('modeExact');
+    const thresholdInput = document.getElementById('threshold');
+    const threshVal = document.getElementById('threshVal');
+    const thresholdBox = document.getElementById('thresholdBox');
+    const resultsEl = document.getElementById('results');
+    const autoSelectBtn = document.getElementById('autoSelectBtn');
+    const exportBtn = document.getElementById('exportBtn');
+
+    modeSimilar.onclick = () => {
+      mode = 'similar';
+      modeSimilar.classList.add('active');
+      modeExact.classList.remove('active');
+      thresholdBox.style.display = 'flex';
+      render();
+    };
+
+    modeExact.onclick = () => {
+      mode = 'exact';
+      modeExact.classList.add('active');
+      modeSimilar.classList.remove('active');
+      thresholdBox.style.display = 'none';
+      render();
+    };
+
+    thresholdInput.oninput = (e) => {
+      threshold = Number(e.target.value);
+      const pct = Math.round(((64 - threshold) / 64) * 100);
+      threshVal.textContent = `Max ${threshold}-bit diff (~${pct}%)`;
+      render();
+    };
+
+    async function sha256Hex(buffer) {
+      const hash = await crypto.subtle.digest('SHA-256', buffer);
+      return Array.from(new Uint8Array(hash)).map(b => b.toString(16).padStart(2, '0')).join('');
+    }
+
+    function computeDHash(img) {
+      const c = document.createElement('canvas');
+      c.width = 9; c.height = 8;
+      const ctx = c.getContext('2d');
+      ctx.drawImage(img, 0, 0, 9, 8);
+      const data = ctx.getImageData(0, 0, 9, 8).data;
+      let bits = '';
+      for (let y = 0; y < 8; y++) {
+        for (let x = 0; x < 8; x++) {
+          const i1 = (y * 9 + x) * 4;
+          const i2 = (y * 9 + x + 1) * 4;
+          const g1 = data[i1]*0.299 + data[i1+1]*0.587 + data[i1+2]*0.114;
+          const g2 = data[i2]*0.299 + data[i2+1]*0.587 + data[i2+2]*0.114;
+          bits += g1 < g2 ? '1' : '0';
+        }
+      }
+      return bits;
+    }
+
+    function hamming(a, b) {
+      let d = 0;
+      for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) d++;
+      return d;
+    }
+
+    async function processFiles(fileList) {
+      items = [];
+      resultsEl.innerHTML = '<div class="empty">Analyzing images...</div>';
+      for (let i = 0; i < fileList.length; i++) {
+        const file = fileList[i];
+        const buf = await file.arrayBuffer();
+        const sha = await sha256Hex(buf);
+        const url = URL.createObjectURL(file);
+        const img = await new Promise((res, rej) => {
+          const im = new Image();
+          im.onload = () => res(im);
+          im.onerror = rej;
+          im.src = url;
+        });
+        items.push({
+          id: i,
+          name: file.name,
+          size: file.size,
+          width: img.naturalWidth,
+          height: img.naturalHeight,
+          sha,
+          dhash: computeDHash(img),
+          url,
+          file,
+          remove: false
+        });
+      }
+      autoMarkDuplicates();
+      render();
+    }
+
+    function getGroups() {
+      const visited = new Set();
+      const groups = [];
+      for (let i = 0; i < items.length; i++) {
+        if (visited.has(i)) continue;
+        const group = [items[i]];
+        visited.add(i);
+        for (let j = i + 1; j < items.length; j++) {
+          if (visited.has(j)) continue;
+          const match = mode === 'exact'
+            ? items[i].sha === items[j].sha
+            : hamming(items[i].dhash, items[j].dhash) <= threshold;
+          if (match) {
+            group.push(items[j]);
+            visited.add(j);
+          }
+        }
+        if (group.length > 1) groups.push(group);
+      }
+      return groups;
+    }
+
+    function autoMarkDuplicates() {
+      items.forEach(it => it.remove = false);
+      const groups = getGroups();
+      groups.forEach(g => {
+        // Keep largest pixel resolution / file size
+        const sorted = [...g].sort((a, b) => (b.width * b.height - a.width * a.height) || (b.size - a.size));
+        sorted.slice(1).forEach(dup => dup.remove = true);
+      });
+    }
+
+    function formatBytes(bytes) {
+      if (bytes < 1024) return bytes + ' B';
+      if (bytes < 1048576) return (bytes / 1024).toFixed(1) + ' KB';
+      return (bytes / 1048576).toFixed(2) + ' MB';
+    }
+
+    function render() {
+      const groups = getGroups();
+      const dupCount = items.filter(i => i.remove).length;
+      const savedBytes = items.filter(i => i.remove).reduce((s, i) => s + i.size, 0);
+
+      document.getElementById('statTotal').textContent = items.length;
+      document.getElementById('statDupes').textContent = dupCount;
+      document.getElementById('statSaved').textContent = formatBytes(savedBytes);
+
+      autoSelectBtn.disabled = items.length === 0;
+      exportBtn.disabled = items.length === 0;
+
+      if (items.length === 0) {
+        resultsEl.innerHTML = '<div class="empty">Tap <strong>Select Photos</strong> to scan your gallery or try <strong>Load Demo Set</strong>.</div>';
+        return;
+      }
+      if (groups.length === 0) {
+        resultsEl.innerHTML = '<div class="empty">No duplicates found at the current threshold!</div>';
+        return;
+      }
+
+      resultsEl.innerHTML = groups.map((g, idx) => `
+        <div class="group">
+          <div class="group-header">
+            <strong>Match Group #${idx + 1}</strong>
+            <span>${g.length} photos</span>
+          </div>
+          <div class="grid">
+            ${g.map(it => `
+              <div class="photo-item ${it.remove ? 'remove' : ''}" onclick="toggleItem(${it.id})">
+                <img src="${it.url}" alt="${it.name}" />
+                <span class="pill">${it.remove ? 'REMOVE' : 'KEEP'}</span>
+                <div class="meta">${it.name}<br/>${it.width}×${it.height} • ${formatBytes(it.size)}</div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `).join('');
+    }
+
+    window.toggleItem = (id) => {
+      const item = items.find(i => i.id === id);
+      if (item) { item.remove = !item.remove; render(); }
+    };
+
+    autoSelectBtn.onclick = () => { autoMarkDuplicates(); render(); };
+    fileInput.onchange = (e) => { if (e.target.files.length) processFiles(e.target.files); };
+
+    demoBtn.onclick = async () => {
+      const makeSample = (bg, accent, w, h, name, bright = 0) => new Promise(res => {
+        const c = document.createElement('canvas');
+        c.width = w; c.height = h;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = bg; ctx.fillRect(0, 0, w, h);
+        ctx.fillStyle = accent; ctx.beginPath(); ctx.arc(w*0.5, h*0.45, w*0.24, 0, Math.PI*2); ctx.fill();
+        ctx.fillStyle = '#ffffff'; ctx.fillRect(w*0.2, h*0.72, w*0.6, h*0.08);
+        if (bright) { ctx.fillStyle = 'rgba(255,255,255,0.12)'; ctx.fillRect(0, 0, w, h); }
+        c.toBlob(blob => res(new File([blob], name, { type: 'image/jpeg' })), 'image/jpeg', 0.92);
+      });
+      const f1 = await makeSample('#1e1b4b', '#8b5cf6', 800, 800, 'IMG_1001.jpg');
+      const f1Copy = new File([await f1.arrayBuffer()], 'IMG_1001_copy.jpg', { type: 'image/jpeg' });
+      const f1Small = await makeSample('#1e1b4b', '#8b5cf6', 500, 500, 'IMG_1001_resized.jpg', 1);
+      const f2 = await makeSample('#064e3b', '#10b981', 900, 900, 'IMG_1002.jpg');
+      const f2Bright = await makeSample('#064e3b', '#10b981', 900, 900, 'IMG_1002_edit.jpg', 1);
+      const f3 = await makeSample('#7c2d12', '#f97316', 800, 800, 'IMG_1003_unique.jpg');
+      await processFiles([f1, f1Copy, f1Small, f2, f2Bright, f3]);
+    };
+
+    // Minimal zero-dependency Store ZIP builder for offline APK
+    function buildStoreZip(files) {
+      const enc = new TextEncoder();
+      const parts = [];
+      const central = [];
+      let offset = 0;
+
+      const crcTable = new Uint32Array(256);
+      for (let i = 0; i < 256; i++) {
+        let c = i;
+        for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+        crcTable[i] = c;
+      }
+      const crc32 = (u8) => {
+        let c = 0xFFFFFFFF;
+        for (let i = 0; i < u8.length; i++) c = crcTable[(c ^ u8[i]) & 0xFF] ^ (c >>> 8);
+        return (c ^ 0xFFFFFFFF) >>> 0;
+      };
+
+      for (const f of files) {
+        const nameBytes = enc.encode(f.name);
+        const crc = crc32(f.data);
+        const lh = new Uint8Array(30 + nameBytes.length);
+        const dv = new DataView(lh.buffer);
+        dv.setUint32(0, 0x04034b50, true);
+        dv.setUint16(4, 20, true);
+        dv.setUint32(14, crc, true);
+        dv.setUint32(18, f.data.length, true);
+        dv.setUint32(22, f.data.length, true);
+        dv.setUint16(26, nameBytes.length, true);
+        lh.set(nameBytes, 30);
+        parts.push(lh, f.data);
+
+        const ch = new Uint8Array(46 + nameBytes.length);
+        const cdv = new DataView(ch.buffer);
+        cdv.setUint32(0, 0x02014b50, true);
+        cdv.setUint16(4, 20, true);
+        cdv.setUint16(6, 20, true);
+        cdv.setUint32(16, crc, true);
+        cdv.setUint32(20, f.data.length, true);
+        cdv.setUint32(24, f.data.length, true);
+        cdv.setUint16(28, nameBytes.length, true);
+        cdv.setUint32(42, offset, true);
+        ch.set(nameBytes, 46);
+        central.push(ch);
+
+        offset += lh.length + f.data.length;
+      }
+
+      const centralSize = central.reduce((s, c) => s + c.length, 0);
+      const eocd = new Uint8Array(22);
+      const edv = new DataView(eocd.buffer);
+      edv.setUint32(0, 0x06054b50, true);
+      edv.setUint16(8, files.length, true);
+      edv.setUint16(10, files.length, true);
+      edv.setUint32(12, centralSize, true);
+      edv.setUint32(16, offset, true);
+
+      return new Blob([...parts, ...central, eocd], { type: 'application/zip' });
+    }
+
+    exportBtn.onclick = async () => {
+      const kept = items.filter(i => !i.remove);
+      const entries = [];
+      for (const k of kept) {
+        entries.push({ name: k.name, data: new Uint8Array(await k.file.arrayBuffer()) });
+      }
+      const zipBlob = buildStoreZip(entries);
+      if (window.AndroidDownloader) {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const b64 = reader.result.split(',')[1];
+          window.AndroidDownloader.saveBase64Zip(b64, 'DupeSweep_Kept_Photos.zip');
+        };
+        reader.readAsDataURL(zipBlob);
+      } else {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(zipBlob);
+        a.download = 'DupeSweep_Kept_Photos.zip';
+        a.click();
+      }
+    };
+  </script>
+</body>
+</html>
