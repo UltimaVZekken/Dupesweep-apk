@@ -34,16 +34,32 @@
       background: var(--surface); border-radius: 16px; padding: 16px;
       margin-bottom: 16px; border: 1px solid #334155;
     }
-    .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; }
+    .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
     button, .file-btn {
       background: var(--accent); color: #fff; border: none; border-radius: 12px;
-      padding: 12px 14px; font-size: 0.92rem; font-weight: 600; cursor: pointer;
+      padding: 12px 10px; font-size: 0.88rem; font-weight: 600; cursor: pointer;
       text-align: center; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
     }
     button.secondary { background: var(--surface-alt); color: var(--text); }
     button.danger { background: var(--danger); }
     button:disabled { opacity: 0.45; pointer-events: none; }
     input[type="file"] { display: none; }
+    .album-panel {
+      display: none; background: var(--bg); border: 1px solid #334155;
+      border-radius: 12px; padding: 10px; margin-bottom: 12px; max-height: 220px; overflow-y: auto;
+    }
+    .album-panel.open { display: block; }
+    .album-item {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 10px 12px; border-radius: 8px; cursor: pointer; font-size: 0.86rem;
+      border-bottom: 1px solid #1e293b;
+    }
+    .album-item:last-child { border-bottom: none; }
+    .album-item:active { background: var(--surface-alt); }
+    .album-count {
+      background: var(--surface-alt); color: #cbd5e1;
+      padding: 2px 8px; border-radius: 999px; font-size: 0.75rem;
+    }
     .control-row {
       display: flex; flex-direction: column; gap: 8px; font-size: 0.85rem; color: var(--muted);
     }
@@ -104,11 +120,18 @@
 
   <div class="card">
     <div class="btn-row">
-      <label class="file-btn">
-        Select Photos
+      <button id="folderBtn" type="button">Pick Whole Folder</button>
+      <button id="albumBtn" type="button">Pick Location / Album</button>
+    </div>
+
+    <div id="albumPanel" class="album-panel"></div>
+
+    <div class="btn-row" style="margin-bottom:14px;">
+      <label class="file-btn secondary" style="background:var(--surface-alt);">
+        Select Individual Photos
         <input id="fileInput" type="file" accept="image/*" multiple />
       </label>
-      <button id="demoBtn" class="secondary">Load Demo Set</button>
+      <button id="demoBtn" class="secondary" type="button">Load Demo Set</button>
     </div>
 
     <div class="mode-tabs">
@@ -132,7 +155,7 @@
   </div>
 
   <div id="results" class="empty">
-    Tap <strong>Select Photos</strong> to scan your gallery or try <strong>Load Demo Set</strong>.
+    Tap <strong>Pick Whole Folder</strong> or <strong>Pick Location / Album</strong> to scan all photos in one place at once.
   </div>
 
   <div class="bottom-bar">
@@ -144,8 +167,13 @@
     let items = [];
     let mode = 'similar';
     let threshold = 6;
+    let batchQueue = Promise.resolve();
+    let batchIndex = 0;
 
     const fileInput = document.getElementById('fileInput');
+    const folderBtn = document.getElementById('folderBtn');
+    const albumBtn = document.getElementById('albumBtn');
+    const albumPanel = document.getElementById('albumPanel');
     const demoBtn = document.getElementById('demoBtn');
     const modeSimilar = document.getElementById('modeSimilar');
     const modeExact = document.getElementById('modeExact');
@@ -155,6 +183,79 @@
     const resultsEl = document.getElementById('results');
     const autoSelectBtn = document.getElementById('autoSelectBtn');
     const exportBtn = document.getElementById('exportBtn');
+
+    folderBtn.onclick = () => {
+      albumPanel.classList.remove('open');
+      if (window.AndroidNative) {
+        window.AndroidNative.pickFolder();
+      } else {
+        const dirInput = document.createElement('input');
+        dirInput.type = 'file';
+        dirInput.accept = 'image/*';
+        dirInput.webkitdirectory = true;
+        dirInput.onchange = (e) => {
+          if (e.target.files.length) processFiles(e.target.files);
+        };
+        dirInput.click();
+      }
+    };
+
+    albumBtn.onclick = () => {
+      if (albumPanel.classList.contains('open')) {
+        albumPanel.classList.remove('open');
+        return;
+      }
+      if (!window.AndroidNative) {
+        alert('Location/Album browser runs inside the installed Android APK.');
+        return;
+      }
+      const albums = JSON.parse(window.AndroidNative.getPhotoAlbums() || '[]');
+      if (!albums.length) {
+        albumPanel.innerHTML = '<div style="padding:10px;color:#94a3b8;font-size:0.84rem;">No photo albums found yet. If prompted, allow photo access and tap again.</div>';
+      } else {
+        albumPanel.innerHTML = albums.map(a => `
+          <div class="album-item" onclick="selectAlbum('${a.id.replace(/'/g, "\\'")}', '${a.name.replace(/'/g, "\\'")}')">
+            <span>${a.name}</span>
+            <span class="album-count">${a.count} photos</span>
+          </div>
+        `).join('');
+      }
+      albumPanel.classList.add('open');
+    };
+
+    window.selectAlbum = (id, name) => {
+      albumPanel.classList.remove('open');
+      if (window.AndroidNative) {
+        window.AndroidNative.loadAlbum(id, name);
+      }
+    };
+
+    // Streaming hooks called by MainActivity.java for whole folders & albums
+    window.onBatchStart = (label) => {
+      items = [];
+      batchIndex = 0;
+      batchQueue = Promise.resolve();
+      resultsEl.innerHTML = `<div class="empty">${label}</div>`;
+    };
+
+    window.onBatchImage = (name, mime, base64) => {
+      batchQueue = batchQueue.then(async () => {
+        const res = await fetch(`data:${mime};base64,${base64}`);
+        const blob = await res.blob();
+        const file = new File([blob], name, { type: mime });
+        const item = await analyzeSingleFile(file, batchIndex++);
+        items.push(item);
+        document.getElementById('statTotal').textContent = items.length;
+        resultsEl.innerHTML = `<div class="empty">Scanning photos... (${items.length} loaded)</div>`;
+      });
+    };
+
+    window.onBatchComplete = () => {
+      batchQueue = batchQueue.then(() => {
+        autoMarkDuplicates();
+        render();
+      });
+    };
 
     modeSimilar.onclick = () => {
       mode = 'similar';
@@ -209,32 +310,37 @@
       return d;
     }
 
+    async function analyzeSingleFile(file, id) {
+      const buf = await file.arrayBuffer();
+      const sha = await sha256Hex(buf);
+      const url = URL.createObjectURL(file);
+      const img = await new Promise((res, rej) => {
+        const im = new Image();
+        im.onload = () => res(im);
+        im.onerror = rej;
+        im.src = url;
+      });
+      return {
+        id,
+        name: file.name,
+        size: file.size,
+        width: img.naturalWidth,
+        height: img.naturalHeight,
+        sha,
+        dhash: computeDHash(img),
+        url,
+        file,
+        remove: false
+      };
+    }
+
     async function processFiles(fileList) {
       items = [];
       resultsEl.innerHTML = '<div class="empty">Analyzing images...</div>';
       for (let i = 0; i < fileList.length; i++) {
         const file = fileList[i];
-        const buf = await file.arrayBuffer();
-        const sha = await sha256Hex(buf);
-        const url = URL.createObjectURL(file);
-        const img = await new Promise((res, rej) => {
-          const im = new Image();
-          im.onload = () => res(im);
-          im.onerror = rej;
-          im.src = url;
-        });
-        items.push({
-          id: i,
-          name: file.name,
-          size: file.size,
-          width: img.naturalWidth,
-          height: img.naturalHeight,
-          sha,
-          dhash: computeDHash(img),
-          url,
-          file,
-          remove: false
-        });
+        if (!file.type.startsWith('image/')) continue;
+        items.push(await analyzeSingleFile(file, items.length));
       }
       autoMarkDuplicates();
       render();
@@ -266,7 +372,6 @@
       items.forEach(it => it.remove = false);
       const groups = getGroups();
       groups.forEach(g => {
-        // Keep largest pixel resolution / file size
         const sorted = [...g].sort((a, b) => (b.width * b.height - a.width * a.height) || (b.size - a.size));
         sorted.slice(1).forEach(dup => dup.remove = true);
       });
@@ -291,7 +396,7 @@
       exportBtn.disabled = items.length === 0;
 
       if (items.length === 0) {
-        resultsEl.innerHTML = '<div class="empty">Tap <strong>Select Photos</strong> to scan your gallery or try <strong>Load Demo Set</strong>.</div>';
+        resultsEl.innerHTML = '<div class="empty">Tap <strong>Pick Whole Folder</strong> or <strong>Pick Location / Album</strong> to scan all photos in one place at once.</div>';
         return;
       }
       if (groups.length === 0) {
@@ -346,7 +451,6 @@
       await processFiles([f1, f1Copy, f1Small, f2, f2Bright, f3]);
     };
 
-    // Minimal zero-dependency Store ZIP builder for offline APK
     function buildStoreZip(files) {
       const enc = new TextEncoder();
       const parts = [];
@@ -414,11 +518,11 @@
         entries.push({ name: k.name, data: new Uint8Array(await k.file.arrayBuffer()) });
       }
       const zipBlob = buildStoreZip(entries);
-      if (window.AndroidDownloader) {
+      if (window.AndroidNative) {
         const reader = new FileReader();
         reader.onload = () => {
           const b64 = reader.result.split(',')[1];
-          window.AndroidDownloader.saveBase64Zip(b64, 'DupeSweep_Kept_Photos.zip');
+          window.AndroidNative.saveBase64Zip(b64, 'DupeSweep_Kept_Photos.zip');
         };
         reader.readAsDataURL(zipBlob);
       } else {
