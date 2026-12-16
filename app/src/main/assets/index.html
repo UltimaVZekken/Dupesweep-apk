@@ -150,8 +150,8 @@
 
   <div class="card stats">
     <div class="stat-box"><div class="stat-val" id="statTotal">0</div><div class="stat-lbl">Scanned</div></div>
-    <div class="stat-box"><div class="stat-val" id="statDupes">0</div><div class="stat-lbl">Duplicates</div></div>
-    <div class="stat-box"><div class="stat-val" id="statSaved">0 KB</div><div class="stat-lbl">Reclaimable</div></div>
+    <div class="stat-box"><div class="stat-val" id="statDupes">0</div><div class="stat-lbl">Marked</div></div>
+    <div class="stat-box"><div class="stat-val" id="statSaved">0 KB</div><div class="stat-lbl">Marked Size</div></div>
   </div>
 
   <div id="results" class="empty">
@@ -159,8 +159,8 @@
   </div>
 
   <div class="bottom-bar">
-    <button id="autoSelectBtn" class="secondary" disabled>Auto-Select Dupes</button>
-    <button id="exportBtn" disabled>Export Kept (ZIP)</button>
+    <button id="autoSelectBtn" class="secondary" type="button" disabled>Auto-Select Dupes</button>
+    <button id="sweepBtn" class="danger" type="button" disabled>Sweep Dupes</button>
   </div>
 
   <script>
@@ -182,7 +182,7 @@
     const thresholdBox = document.getElementById('thresholdBox');
     const resultsEl = document.getElementById('results');
     const autoSelectBtn = document.getElementById('autoSelectBtn');
-    const exportBtn = document.getElementById('exportBtn');
+    const sweepBtn = document.getElementById('sweepBtn');
 
     folderBtn.onclick = () => {
       albumPanel.classList.remove('open');
@@ -230,20 +230,20 @@
       }
     };
 
-    // Streaming hooks called by MainActivity.java for whole folders & albums
     window.onBatchStart = (label) => {
+      items.forEach(it => it.url && URL.revokeObjectURL(it.url));
       items = [];
       batchIndex = 0;
       batchQueue = Promise.resolve();
       resultsEl.innerHTML = `<div class="empty">${label}</div>`;
     };
 
-    window.onBatchImage = (name, mime, base64) => {
+    window.onBatchImage = (name, mime, base64, uriKey) => {
       batchQueue = batchQueue.then(async () => {
         const res = await fetch(`data:${mime};base64,${base64}`);
         const blob = await res.blob();
         const file = new File([blob], name, { type: mime });
-        const item = await analyzeSingleFile(file, batchIndex++);
+        const item = await analyzeSingleFile(file, batchIndex++, uriKey || '');
         items.push(item);
         document.getElementById('statTotal').textContent = items.length;
         resultsEl.innerHTML = `<div class="empty">Scanning photos... (${items.length} loaded)</div>`;
@@ -310,7 +310,7 @@
       return d;
     }
 
-    async function analyzeSingleFile(file, id) {
+    async function analyzeSingleFile(file, id, uriKey = '') {
       const buf = await file.arrayBuffer();
       const sha = await sha256Hex(buf);
       const url = URL.createObjectURL(file);
@@ -329,18 +329,19 @@
         sha,
         dhash: computeDHash(img),
         url,
-        file,
+        uriKey,
         remove: false
       };
     }
 
     async function processFiles(fileList) {
+      items.forEach(it => it.url && URL.revokeObjectURL(it.url));
       items = [];
       resultsEl.innerHTML = '<div class="empty">Analyzing images...</div>';
       for (let i = 0; i < fileList.length; i++) {
         const file = fileList[i];
         if (!file.type.startsWith('image/')) continue;
-        items.push(await analyzeSingleFile(file, items.length));
+        items.push(await analyzeSingleFile(file, items.length, ''));
       }
       autoMarkDuplicates();
       render();
@@ -385,15 +386,17 @@
 
     function render() {
       const groups = getGroups();
-      const dupCount = items.filter(i => i.remove).length;
-      const savedBytes = items.filter(i => i.remove).reduce((s, i) => s + i.size, 0);
+      const markedItems = items.filter(i => i.remove);
+      const dupCount = markedItems.length;
+      const savedBytes = markedItems.reduce((s, i) => s + i.size, 0);
 
       document.getElementById('statTotal').textContent = items.length;
       document.getElementById('statDupes').textContent = dupCount;
       document.getElementById('statSaved').textContent = formatBytes(savedBytes);
 
       autoSelectBtn.disabled = items.length === 0;
-      exportBtn.disabled = items.length === 0;
+      sweepBtn.disabled = dupCount === 0;
+      sweepBtn.textContent = dupCount > 0 ? `Sweep Dupes (${dupCount})` : 'Sweep Dupes';
 
       if (items.length === 0) {
         resultsEl.innerHTML = '<div class="empty">Tap <strong>Pick Whole Folder</strong> or <strong>Pick Location / Album</strong> to scan all photos in one place at once.</div>';
@@ -431,6 +434,36 @@
     autoSelectBtn.onclick = () => { autoMarkDuplicates(); render(); };
     fileInput.onchange = (e) => { if (e.target.files.length) processFiles(e.target.files); };
 
+    sweepBtn.onclick = () => {
+      const toRemove = items.filter(i => i.remove);
+      if (!toRemove.length) return;
+
+      let fileDeletedCount = 0;
+      toRemove.forEach(it => {
+        if (window.AndroidNative && it.uriKey) {
+          try {
+            if (window.AndroidNative.deleteImageUri(it.uriKey)) {
+              fileDeletedCount++;
+            }
+          } catch (e) {}
+        }
+        if (it.url) URL.revokeObjectURL(it.url);
+      });
+
+      const removedIds = new Set(toRemove.map(i => i.id));
+      items = items.filter(i => !removedIds.has(i.id));
+      render();
+
+      const msg = window.AndroidNative
+        ? `Swept ${toRemove.length} item(s) (${fileDeletedCount} deleted from storage)`
+        : `Swept ${toRemove.length} item(s) from list`;
+      if (window.AndroidNative && window.AndroidNative.showToast) {
+        window.AndroidNative.showToast(msg);
+      } else {
+        alert(msg);
+      }
+    };
+
     demoBtn.onclick = async () => {
       const makeSample = (bg, accent, w, h, name, bright = 0) => new Promise(res => {
         const c = document.createElement('canvas');
@@ -449,88 +482,6 @@
       const f2Bright = await makeSample('#064e3b', '#10b981', 900, 900, 'IMG_1002_edit.jpg', 1);
       const f3 = await makeSample('#7c2d12', '#f97316', 800, 800, 'IMG_1003_unique.jpg');
       await processFiles([f1, f1Copy, f1Small, f2, f2Bright, f3]);
-    };
-
-    function buildStoreZip(files) {
-      const enc = new TextEncoder();
-      const parts = [];
-      const central = [];
-      let offset = 0;
-
-      const crcTable = new Uint32Array(256);
-      for (let i = 0; i < 256; i++) {
-        let c = i;
-        for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
-        crcTable[i] = c;
-      }
-      const crc32 = (u8) => {
-        let c = 0xFFFFFFFF;
-        for (let i = 0; i < u8.length; i++) c = crcTable[(c ^ u8[i]) & 0xFF] ^ (c >>> 8);
-        return (c ^ 0xFFFFFFFF) >>> 0;
-      };
-
-      for (const f of files) {
-        const nameBytes = enc.encode(f.name);
-        const crc = crc32(f.data);
-        const lh = new Uint8Array(30 + nameBytes.length);
-        const dv = new DataView(lh.buffer);
-        dv.setUint32(0, 0x04034b50, true);
-        dv.setUint16(4, 20, true);
-        dv.setUint32(14, crc, true);
-        dv.setUint32(18, f.data.length, true);
-        dv.setUint32(22, f.data.length, true);
-        dv.setUint16(26, nameBytes.length, true);
-        lh.set(nameBytes, 30);
-        parts.push(lh, f.data);
-
-        const ch = new Uint8Array(46 + nameBytes.length);
-        const cdv = new DataView(ch.buffer);
-        cdv.setUint32(0, 0x02014b50, true);
-        cdv.setUint16(4, 20, true);
-        cdv.setUint16(6, 20, true);
-        cdv.setUint32(16, crc, true);
-        cdv.setUint32(20, f.data.length, true);
-        cdv.setUint32(24, f.data.length, true);
-        cdv.setUint16(28, nameBytes.length, true);
-        cdv.setUint32(42, offset, true);
-        ch.set(nameBytes, 46);
-        central.push(ch);
-
-        offset += lh.length + f.data.length;
-      }
-
-      const centralSize = central.reduce((s, c) => s + c.length, 0);
-      const eocd = new Uint8Array(22);
-      const edv = new DataView(eocd.buffer);
-      edv.setUint32(0, 0x06054b50, true);
-      edv.setUint16(8, files.length, true);
-      edv.setUint16(10, files.length, true);
-      edv.setUint32(12, centralSize, true);
-      edv.setUint32(16, offset, true);
-
-      return new Blob([...parts, ...central, eocd], { type: 'application/zip' });
-    }
-
-    exportBtn.onclick = async () => {
-      const kept = items.filter(i => !i.remove);
-      const entries = [];
-      for (const k of kept) {
-        entries.push({ name: k.name, data: new Uint8Array(await k.file.arrayBuffer()) });
-      }
-      const zipBlob = buildStoreZip(entries);
-      if (window.AndroidNative) {
-        const reader = new FileReader();
-        reader.onload = () => {
-          const b64 = reader.result.split(',')[1];
-          window.AndroidNative.saveBase64Zip(b64, 'DupeSweep_Kept_Photos.zip');
-        };
-        reader.readAsDataURL(zipBlob);
-      } else {
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(zipBlob);
-        a.download = 'DupeSweep_Kept_Photos.zip';
-        a.click();
-      }
     };
   </script>
 </body>
