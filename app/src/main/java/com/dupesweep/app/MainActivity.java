@@ -10,7 +10,6 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Environment;
 import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.util.Base64;
@@ -26,10 +25,9 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
-import java.io.File;
-import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.util.ArrayDeque;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -38,6 +36,7 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> filePathCallback;
     private static final int FILE_CHOOSER_REQ = 1001;
     private static final int FOLDER_PICKER_REQ = 1002;
+    private final Map<String, Uri> uriRegistry = new HashMap<>();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -218,11 +217,14 @@ public class MainActivity extends Activity {
             while ((n = is.read(buf)) != -1) {
                 bos.write(buf, 0, n);
             }
+            String key = uri.toString();
+            uriRegistry.put(key, uri);
             String b64 = Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP);
             String js = "window.onBatchImage("
                     + JSONObject.quote(name != null ? name : "image.jpg") + ","
                     + JSONObject.quote(mime) + ","
-                    + JSONObject.quote(b64) + ")";
+                    + JSONObject.quote(b64) + ","
+                    + JSONObject.quote(key) + ")";
             runJs(js);
             return true;
         } catch (Exception e) {
@@ -295,20 +297,33 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public void saveBase64Zip(String base64Data, String filename) {
-            try {
-                byte[] bytes = Base64.decode(base64Data, Base64.DEFAULT);
-                File downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
-                File outFile = new File(downloads, filename);
-                try (FileOutputStream fos = new FileOutputStream(outFile)) {
-                    fos.write(bytes);
-                }
-                runOnUiThread(() -> Toast.makeText(MainActivity.this,
-                    "Saved to Downloads/" + filename, Toast.LENGTH_LONG).show());
-            } catch (Exception e) {
-                runOnUiThread(() -> Toast.makeText(MainActivity.this,
-                    "Export failed: " + e.getMessage(), Toast.LENGTH_LONG).show());
+        public boolean deleteImageUri(String uriKey) {
+            if (uriKey == null || uriKey.isEmpty()) return false;
+            Uri uri = uriRegistry.get(uriKey);
+            if (uri == null) {
+                uri = Uri.parse(uriKey);
             }
+            try {
+                if (DocumentsContract.isDocumentUri(MainActivity.this, uri)) {
+                    boolean ok = DocumentsContract.deleteDocument(getContentResolver(), uri);
+                    if (ok) uriRegistry.remove(uriKey);
+                    return ok;
+                }
+                int deleted = getContentResolver().delete(uri, null, null);
+                if (deleted > 0) {
+                    uriRegistry.remove(uriKey);
+                    return true;
+                }
+            } catch (SecurityException ignored) {
+                // Scoped storage may require system delete confirmation on some URIs
+            } catch (Exception ignored) {
+            }
+            return false;
+        }
+
+        @JavascriptInterface
+        public void showToast(String message) {
+            runOnUiThread(() -> Toast.makeText(MainActivity.this, message, Toast.LENGTH_SHORT).show());
         }
     }
 }
